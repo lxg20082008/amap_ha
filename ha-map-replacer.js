@@ -198,8 +198,9 @@ function handleRemovedNode(node) {
 
 function observeShadowRoots(root) {
   const queue = [root];
-  while (queue.length > 0) {
-    const el = queue.shift();
+  let i = 0; // 用索引指针代替 shift()，避免 O(n²) 队列头部删除导致主线程长时间冻结
+  while (i < queue.length) {
+    const el = queue[i++];
     if (el.shadowRoot) {
       observer.observe(el.shadowRoot, { childList: true, subtree: true });
       queue.push(...el.shadowRoot.querySelectorAll('*'));

@@ -8,7 +8,7 @@
 - 🔧 支持自定义代理服务器
 - 📍 自动坐标纠偏（通过代理服务）
 - 🎯 支持高级别缩放降级处理
-- 🔄 自动监听 DOM 变化，实时替换新加载的瓦片
+- 🔄 拦截瓦片 `img.src` 赋值：浏览器发起请求前完成替换（零浪费请求），MutationObserver 兜底新增瓦片的降级样式
 
 ## 安装
 
@@ -20,6 +20,8 @@
 
 2. 搜索 "HA地图替换器" 并下载
 3. 将 `config.json` 文件复制到你的 Home Assistant 配置目录 `config/www/community/amap_ha/` 下
+   （插件通过 HA 原生静态路径 `/local/community/amap_ha/config.json` 加载它；
+   注意 `/hacsfiles/` 路径只 serve HACS 清单内的文件，config.json 走它会 404）
 4. 修改 `config.json`
 
 5. 全局加载
@@ -28,8 +30,12 @@
    ```yaml  
    frontend:
      extra_module_url:
-       - /hacsfiles/amap_ha/ha-map-replacer.js
+       - /hacsfiles/amap_ha/ha-map-replacer.js?v=20261108
    ```
+
+   > `?v=` 版本号必带：HA 对该资源返回 `Cache-Control: max-age=2678400`（31天），
+   > 不带版本号时更新插件后浏览器会一直用缓存旧版。**每次更新插件后把 v 改为当天日期**。
+
 6. 重启或重新加载YAML
 
 
@@ -43,9 +49,10 @@
    ```yaml  
    frontend:
      extra_module_url:
-       - /hacsfiles/amap_ha/ha-map-replacer.js
+       - /local/community/amap_ha/ha-map-replacer.js?v=20261108
    ```
-4. 重启或重新加载YAML
+   （手动安装时文件在 `config/www/` 下，直接用 `/local/` 路径即可，不必走 /hacsfiles/）
+4. 重启或重新加载YAML；此后更新 js 文件需同步升 `?v=` 版本号并强刷浏览器（Ctrl+Shift+R）
 
 ## 配置
 
@@ -63,7 +70,7 @@
    ```
    `'http://localhost:8280'`是默认配置。
 
-2. 外部配置：如果你需要自定义配置，请手动在 `config/www/community/ha-map-replacer/` 中创建`config.json`文件，并在 `config/www/community/amap_ha/config.json` 文件中修改配置：
+2. 外部配置：在 `config/www/community/amap_ha/config.json` 文件中修改配置（插件从 `/local/community/amap_ha/config.json` 加载）：
 
    ```json
    {

@@ -1,186 +1,115 @@
-# 高德地图瓦片图层替换原生HA地图
+# HA 地图替换器（高德底图）
 
-将 Home Assistant 内置的 Carto 地图替换为高德地图瓦片，支持坐标纠偏和瓦片降级处理。
+把 Home Assistant 内置的 OSM 底图替换为**高德地图栅格瓦片**，与本家 GCJ-02 主坐标完全对齐，深色模式自动反色。
+
+> **v2.0.0 重大升级**：HA 2026.9 起地图从 Leaflet 栅格改为 MapLibre GL 矢量瓦片，旧版（v1.x）拦截 `rastertiles/voyager/*.png` 的方案已完全失效。v2 另起实现，直接拦 style、挂高德 raster 图层，直连高德、零纠偏、零代理依赖。
 
 ## 功能特点
 
-- 🗺️ 自动替换 Carto 地图为高德地图
-- 🔧 支持自定义代理服务器
-- 📍 自动坐标纠偏（通过代理服务）
-- 🎯 支持高级别缩放降级处理
-- 🔄 拦截瓦片 `img.src` 赋值：浏览器发起请求前完成替换（零浪费请求），MutationObserver 兜底新增瓦片的降级样式
+- 🗺️ 拦截地图 style 请求，原生 OSM 矢量底图零加载（零 `/api/map_tiles/` 请求）
+- 📍 挂载高德栅格瓦片，raw GCJ-02 原样渲染（**零纠偏、零代理依赖**）
+- 🌙 深色主题自动反色（CSS filter），与 HA 原生深色底图观感一致
+- 🔄 递归扫描 shadow DOM 深处的 `<ha-map>`，兼容 HA 2026.9+ 新前端架构
+- ⚡ 直连高德，无需本地代理容器（`amap_proxy` 已废弃）
+
+## 背景：为什么需要 v2
+
+Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 MapLibre GL（矢量瓦片）。原生底图是 OSM（WGS-84 坐标系），而本家的 `ha_gaode_server` 已经把主坐标火星化为 GCJ-02，于是标记/zone 圈与 OSM 底图错位约 500 米。
+
+新架构下地图不再请求 `rastertiles/voyager/*.png`，旧版「拦 `img.src`」的方案无瓦片可拦，地图退回 OSM。v2 针对新架构重新实现。
+
+## 双层火星化体系
+
+本插件是「前端火星化」这一层，需与本家 `ha_gaode_server`（坐标火星化）配套，两层缺一不可：
+
+| 层 | 组件 | 职责 |
+|---|---|---|
+| 坐标层 | `ha_gaode_server` | 把实体主坐标从 WGS-84 转 GCJ-02 写回 |
+| 前端层 | 本插件（`ha-map-replacer.js`） | 挂 GCJ-02 高德底图 raw 渲染，不做任何纠偏 |
+
+两层配套后，标记、zone 圈与高德底图**完全对齐，无偏移**。因此默认**直连高德、不纠偏**，旧版的 `localhost:8280` 代理纠偏不再需要。
 
 ## 安装
 
-### 通过 HACS（推荐）
+### 方式一：Marketplace（HA 内置，推荐）
 
-1. 在 HACS 中添加自定义仓库：
-   - 仓库：`https://github.com/lxg20082008/amap_ha`
-   - 类别：`Dashbaord`
+在 HA 的「设置 → 附加组件 → 资源库 / Marketplace」中搜索「HA地图替换器」或按仓库地址 `https://github.com/lxg20082008/amap_ha` 添加，安装后在资源列表中加载 `ha-map-replacer.js`。
 
-2. 搜索 "HA地图替换器" 并下载
-3. 将 `config.json` 文件复制到你的 Home Assistant 配置目录 `config/www/community/amap_ha/` 下
-   （插件通过 HA 原生静态路径 `/local/community/amap_ha/config.json` 加载它；
-   注意 `/hacsfiles/` 路径只 serve HACS 清单内的文件，config.json 走它会 404）
-4. 修改 `config.json`
+### 方式二：HACS
 
-5. 全局加载
-  `configuration.yaml`文件：
+1. HACS 中添加自定义仓库：`https://github.com/lxg20082008/amap_ha`，类别 `Plugin`（`Dashboard`）
+2. 搜索「HA地图替换器」下载
+3. （可选）把 `config.json` 放到 `config/www/community/amap_ha/` 下自定义配置
 
-   ```yaml  
+### 方式三：手动安装
+
+1. 把 `ha-map-replacer.js`（和可选的 `config.json`）复制到 `config/www/community/amap_ha/`
+2. 全局加载。`configuration.yaml`：
+
+   ```yaml
    frontend:
      extra_module_url:
-       - /hacsfiles/amap_ha/ha-map-replacer.js?v=20261108
+       - /local/community/amap_ha/ha-map-replacer.js?v=20261211
    ```
 
-   > `?v=` 版本号必带：HA 对该资源返回 `Cache-Control: max-age=2678400`（31天），
+   > `?v=` 版本号必带：HA 对该资源返回 `Cache-Control: max-age=2678400`（31 天），
    > 不带版本号时更新插件后浏览器会一直用缓存旧版。**每次更新插件后把 v 改为当天日期**。
 
-6. 重启或重新加载YAML
-
-
-### 手动安装
-
-1. 将 `config.json` 和 `ha-map-replacer.js` 文件复制到你的 Home Assistant 配置目录 `config/www/community/amap_ha/` 下
-2. 修改 `config.json`
-3. 全局加载
-  `configuration.yaml`文件：
-
-   ```yaml  
-   frontend:
-     extra_module_url:
-       - /local/community/amap_ha/ha-map-replacer.js?v=20261108
-   ```
-   （手动安装时文件在 `config/www/` 下，直接用 `/local/` 路径即可，不必走 /hacsfiles/）
-4. 重启或重新加载YAML；此后更新 js 文件需同步升 `?v=` 版本号并强刷浏览器（Ctrl+Shift+R）
+3. 重启 Home Assistant 或重新加载 YAML
 
 ## 配置
 
-### 配置优先级：URL参数 > 外部配置 > 默认配置
+插件**默认直连高德、无需任何配置**。只有想走瓦片代理或改瓦片源时才需要 `config.json`：
 
-###  配置说明：
-    
-1. 默认配置：在js文件里定义了：
-   ```js
-   const DEFAULT_CONFIG = {
-   proxy_url: 'http://localhost:8280',
-   max_zoom: 18,
-   tile_size: 256
-   };
-   ```
-   `'http://localhost:8280'`是默认配置。
+```json
+{
+  "tile_url": "https://wprd01.is.autonavi.com/appmaptile?x={x}&y={y}&z={z}&lang=zh_cn&size=1&scl=1&style=7",
+  "proxy_url": "",
+  "minzoom": 3,
+  "maxzoom": 18
+}
+```
 
-2. 外部配置：在 `config/www/community/amap_ha/config.json` 文件中修改配置（插件从 `/local/community/amap_ha/config.json` 加载）：
+配置参数：
 
-   ```json
-   {
-     "proxy_url": "http://192.168.31.3:8280",
-     "max_zoom": 18,
-     "tile_size": 256
-   }
-   ```
+| 参数 | 说明 | 默认 |
+|---|---|---|
+| `tile_url` | 高德瓦片 URL 模板（`{x}`/`{y}`/`{z}` 占位） | 直连高德（见上） |
+| `proxy_url` | 可选：瓦片代理 URL 模板，非空时优先走代理 | 空（直连） |
+| `minzoom` | 高德底图最低层级（低于此层高德无瓦片） | `3` |
+| `maxzoom` | 高德底图最高层级 | `18` |
 
-   **配置参数**：
+`config.json` 放在 `config/www/community/amap_ha/config.json`（即 `/local/community/amap_ha/config.json`）。不存在的字段用默认值填充。
 
-   - `proxy_url` (可选): 高德地图代理服务的 URL，如果留空，则使用默认的代理地址。
-   - `max_zoom` (可选): 地图最大缩放级别，默认为 `18`。
-   - `tile_size` (可选): 瓦片大小，默认为 `256`。
+## 深色模式
 
-3. URL参数
-   可以通过浏览器地址栏传入参数：
-
-   ```Code
-   https://homeassistant.local:8123/map/0?amap_proxy=http://proxy_url:8280
-   ```
-   **注意：URL末尾没有`/`** 
-
+深色主题下插件用 CSS filter 把高德浅色底图反色，观感与 HA 原生深色底图一致。判定依据 `<ha-map>` 元素的主题变量（`--primary-background-color` / `--card-background-color` / 背景色），每 2 秒轮询重判，主题切换即时生效。
 
 ## 常见问题
 
-### 地图无法加载
+### 地图空白 / 底图没换过来
 
-1.  **检查 `config.json` 文件路径**：确保 `config.json` 文件位于 `config/www/community/amap_ha/` 目录下。
-2.  **检查 `proxy_url` 配置**：如果您的代理地址不正确，地图将无法加载。请确保代理服务正常运行，并且地址填写正确。
-3.  **清除浏览器缓存**：修改配置或更新插件后，请务必清除浏览器缓存，然后重启 Home Assistant。
+1. 确认 HA 版本 ≥ 2026.9（本插件依赖 MapLibre GL 新架构）
+2. 确认 `ha-map-replacer.js` 已作为模块加载（浏览器控制台应有 `[ha-map-replacer] 高德底图已挂载` 日志）
+3. 清除浏览器缓存（Ctrl+Shift+R），并确认 `?v=` 版本号已更新
 
-### HACS 安装问题
+### 标记位置与底图错位
 
-- **确保仓库类型正确**：在 HACS 中添加自定义仓库时，请选择“Lovelace”或“Plugin”类型。
-- **文件结构**：确保仓库根目录下包含 `hacs.json` 和 `ha-map-replacer.js` 文件。
-- **重启**：安装或更新后，请务必重启 Home Assistant。
+本插件只做前端层，需确认坐标层 `ha_gaode_server` 已把主坐标火星化为 GCJ-02。两层缺一就会错位约 500 米。
 
-### 自动清理 HACS 生成的 .gz 文件（可选）
+### 旧版 `amap_proxy` 代理容器还需要吗？
 
-注意：仓库结构说明
-
-- 本仓库已将前端插件文件放在仓库根目录：`ha-map-replacer.js` 与 `config.json`。
-- HACS 会把`ha-map-replacer.js`文件下载到 Home Assistant 的 `community/amap_ha/`目录。`config.json`需要手动下载。
-
-如果你在 HACS 安装后看到 `*.gz` 文件被生成，这是 Home Assistant/HACS 在服务端为加速传输自动生成的预压缩副本（与仓库结构无关）。下面提供一个可选的自动化脚本，用于定期清理这些 `.gz` 文件。
-
-如果你希望定期删除 HA 主机中 HACS 目录下的 `.gz` 文件，可以按以下步骤配置一个简单的 Shell 脚本和 Home Assistant 自动化：
-
-1) 在 HA 主机上创建清理脚本 `/config/scripts/clean_gz.sh`：
-
-```bash
-#!/bin/bash
-# 清理 HACS 组件的 .gz 文件
-HACS_DIR="/config/www/community"
-HACSFILES_DIR="/config/hacsfiles"
-
-find "$HACS_DIR" -name "*.gz" -type f -delete
-find "$HACSFILES_DIR" -name "*.gz" -type f -delete
-
-echo "$(date): Cleaned .gz files from HACS directories" >> /config/logs/clean_gz.log
-```
-
-给脚本设置可执行权限：
-
-```bash
-chmod +x /config/scripts/clean_gz.sh
-mkdir -p /config/logs
-```
-
-2) 在 `configuration.yaml` 中添加 `shell_command` 与 `automation`（或在 UI 中创建同等自动化）：
-
-```yaml
-shell_command:
-  clean_gz: bash /config/scripts/clean_gz.sh
-
-automation:
-  - alias: "清理 HACS .gz 文件"
-    description: "每小时清理一次 HACS 目录中的 .gz 文件"
-    trigger:
-      - platform: time_pattern
-        hours: "*"  # 每小时运行一次
-    action:
-      - service: shell_command.clean_gz
-      - service: persistent_notification.create
-        data:
-          message: "已清理 HACS .gz 文件"
-          title: "HACS 清理"
-```
-
-3) 在 HA 界面或通过服务手动测试 `shell_command.clean_gz`，并检查 `/config/logs/clean_gz.log` 以确认脚本执行情况。
-
-说明：大多数情况下 `.gz` 文件为性能优化产生，删除它们不会影响插件功能，但可能导致传输效率下降；请根据需要启用此清理自动化。
-
+不需要。v2 直连高德（raw GCJ-02），本地代理纠偏已废弃，可停用该容器。
 
 ## 支持
 
-如有问题，请在 GitHub 提交 Issue。
-
-
+如有问题，请在 GitHub 提交 Issue：<https://github.com/lxg20082008/amap_ha/issues>
 
 ## 许可证
 
 MIT License
 
-### 3. `LICENSE`
-```text
-MIT License
-
-Copyright (c) 2025 高德地图瓦片图层集成
+Copyright (c) 2025 lxg20082008
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -199,4 +128,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-```

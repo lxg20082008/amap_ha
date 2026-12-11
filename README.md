@@ -2,7 +2,7 @@
 
 把 Home Assistant 内置的 OSM 底图替换为**高德地图栅格瓦片**，与本家 GCJ-02 主坐标完全对齐，深色模式自动反色。
 
-> **v2.0.0 重大升级**：HA 2026.9 起地图从 Leaflet 栅格改为 MapLibre GL 矢量瓦片，旧版（v1.x）拦截 `rastertiles/voyager/*.png` 的方案已完全失效。v2 另起实现，直接拦 style、挂高德 raster 图层，直连高德、零纠偏、零代理依赖。
+> **v2.0 重大升级**：HA 2026.9 起地图从 Leaflet 栅格改为 MapLibre GL 矢量瓦片，旧版（v1.x）拦截 `rastertiles/voyager/*.png` 的方案已完全失效。v2 另起实现，直接拦 style、挂高德 raster 图层，直连高德、零纠偏、零代理依赖。
 
 ## 功能特点
 
@@ -28,6 +28,23 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
 | 前端层 | 本插件（`ha-map-replacer.js`） | 挂 GCJ-02 高德底图 raw 渲染，不做任何纠偏 |
 
 两层配套后，标记、zone 圈与高德底图**完全对齐，无偏移**。因此默认**直连高德、不纠偏**，旧版的 `localhost:8280` 代理纠偏不再需要。
+
+### 前置依赖：安装 ha_gaode_server
+
+本插件**必须**配合坐标层 `ha_gaode_server` 使用：它把实体主坐标从 WGS-84 转成 GCJ-02 并写回，本插件只负责挂 GCJ-02 高德底图。**只装本插件、不装 ha_gaode_server，地图仍会偏移约 500 米**（坐标仍是 WGS-84，落在高德底图上照样错位）。
+
+1. 安装 `ha_gaode_server`（HACS 默认库「dxgaodeserver」，或手动把 `custom_components/ha_gaode_server/` 放进配置目录）。仓库：<https://github.com/lxg20082008/ha_gaode_server>
+2. 配置高德「Web 服务」类型的 key（与前端 JS API 的 key 区分开）
+3. `configuration.yaml` 开启坐标写回：
+
+   ```yaml
+   ha_gaode_server:
+     gaode_server_key: 你的高德Web服务key
+     change_gpslogger_state: true
+     change_gpslogger_coord: true   # 关键：把 GCJ-02 写回 latitude/longitude
+   ```
+
+   > `change_gpslogger_coord: true` 必须开启——它把 GCJ-02 写回主坐标，本插件才能拿到 GCJ-02 主坐标与高德底图对齐。
 
 ## 安装
 
@@ -95,7 +112,7 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
 
 ### 标记位置与底图错位
 
-本插件只做前端层，需确认坐标层 `ha_gaode_server` 已把主坐标火星化为 GCJ-02。两层缺一就会错位约 500 米。
+本插件只做前端层，需确认坐标层 `ha_gaode_server` 已装且 `change_gpslogger_coord: true`（见上文「前置依赖：安装 ha_gaode_server」）。两层缺一就会错位约 500 米。
 
 ### 旧版 `amap_proxy` 代理容器还需要吗？
 

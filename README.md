@@ -10,7 +10,8 @@
 - 📍 挂载高德栅格瓦片，raw GCJ-02 原样渲染（**零纠偏、零代理依赖**）
 - 🌙 深色主题自动反色（CSS filter），与 HA 原生深色底图观感一致
 - 🔄 递归扫描 shadow DOM 深处的 `<ha-map>`，兼容 HA 2026.9+ 新前端架构
-- ⚡ 直连高德，无需本地代理容器（`amap_proxy` 已废弃）
+- ⚡ 直连高德，无需本地代理容器
+- 🧭 可选 wgs84 纠正模式（`wgs84_mode: true`）：坐标未火星化的用户也能对齐高德底图
 
 ## 背景：为什么需要 v2
 
@@ -23,19 +24,19 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
 本插件是「前端火星化」这一层，需与本家 `ha_gaode_server`（坐标火星化）配套，两层缺一不可：
 
 | 层 | 组件 | 职责 |
-|---|---|---|
+| --- | --- | --- |
 | 坐标层 | `ha_gaode_server` | 把实体主坐标从 WGS-84 转 GCJ-02 写回 |
 | 前端层 | 本插件（`ha-map-replacer.js`） | 挂 GCJ-02 高德底图 raw 渲染，不做任何纠偏 |
 
-两层配套后，标记、zone 圈与高德底图**完全对齐，无偏移**。因此默认**直连高德、不纠偏**，旧版的 `localhost:8280` 代理纠偏不再需要。
+两层配套后，标记、zone 圈与高德底图**完全对齐，无偏移**。因此默认**直连高德、不纠偏**。
 
 ### 前置依赖：安装 ha_gaode_server
 
 本插件**必须**配合坐标层 `ha_gaode_server` 使用：它把实体主坐标从 WGS-84 转成 GCJ-02 并写回，本插件只负责挂 GCJ-02 高德底图。**只装本插件、不装 ha_gaode_server，地图仍会偏移约 500 米**（坐标仍是 WGS-84，落在高德底图上照样错位）。
 
 1. 安装 `ha_gaode_server`（HACS 默认库「dxgaodeserver」，或手动把 `custom_components/ha_gaode_server/` 放进配置目录）。仓库：<https://github.com/lxg20082008/ha_gaode_server>
-2. 配置高德「Web 服务」类型的 key（与前端 JS API 的 key 区分开）
-3. `configuration.yaml` 开启坐标写回：
+1. 配置高德「Web 服务」类型的 key（与前端 JS API 的 key 区分开）
+1. `configuration.yaml` 开启坐标写回：
 
    ```yaml
    ha_gaode_server:
@@ -55,13 +56,13 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
 ### 方式二：HACS
 
 1. HACS 中添加自定义仓库：`https://github.com/lxg20082008/amap_ha`，类别 `Plugin`（`Dashboard`）
-2. 搜索「HA地图替换器」下载
-3. （可选）把 `config.json` 放到 `config/www/community/amap_ha/` 下自定义配置
+1. 搜索「HA地图替换器」下载
+1. （可选）把 `config.json` 放到 `config/www/community/amap_ha/` 下自定义配置
 
 ### 方式三：手动安装
 
 1. 把 `ha-map-replacer.js`（和可选的 `config.json`）复制到 `config/www/community/amap_ha/`
-2. 全局加载。`configuration.yaml`：
+1. 全局加载。`configuration.yaml`：
 
    ```yaml
    frontend:
@@ -72,7 +73,7 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
    > `?v=` 版本号必带：HA 对该资源返回 `Cache-Control: max-age=2678400`（31 天），
    > 不带版本号时更新插件后浏览器会一直用缓存旧版。**每次更新插件后把 v 改为当天日期**。
 
-3. 重启 Home Assistant 或重新加载 YAML
+1. 重启 Home Assistant 或重新加载 YAML
 
 ## 配置
 
@@ -83,20 +84,91 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
   "tile_url": "https://wprd01.is.autonavi.com/appmaptile?x={x}&y={y}&z={z}&lang=zh_cn&size=1&scl=1&style=7",
   "proxy_url": "",
   "minzoom": 3,
-  "maxzoom": 18
+  "maxzoom": 18,
+  "wgs84_mode": false
 }
 ```
 
 配置参数：
 
 | 参数 | 说明 | 默认 |
-|---|---|---|
+| --- | --- | --- |
 | `tile_url` | 高德瓦片 URL 模板（`{x}`/`{y}`/`{z}` 占位） | 直连高德（见上） |
 | `proxy_url` | 可选：瓦片代理 URL 模板，非空时优先走代理 | 空（直连） |
 | `minzoom` | 高德底图最低层级（低于此层高德无瓦片） | `3` |
 | `maxzoom` | 高德底图最高层级 | `18` |
+| `wgs84_mode` | 可选：wgs84 纠正模式（坐标未火星化用户用，见下文） | `false` |
 
 `config.json` 放在 `config/www/community/amap_ha/config.json`（即 `/local/community/amap_ha/config.json`）。不存在的字段用默认值填充。
+
+## wgs84 纠正模式（可选）
+
+### 谁需要它
+
+主坐标仍是 **WGS-84** 的用户：未安装 `ha_gaode_server`，或已安装但 `change_gpslogger_coord: false`（未开启坐标覆盖）。此时标记/zone 圈是 WGS-84，直接挂 GCJ-02 高德底图会错位约 500 米——开启本模式即可对齐。
+
+> 已装 ha_gaode_server 且坐标覆盖的用户（本家）**不要开启**，见文末「与坐标层方案的关系」。
+
+### 开启步骤
+
+1. 把以下内容保存为 `config/www/community/amap_ha/config.json`（即 HA 前端路径 `/local/community/amap_ha/config.json`）：
+
+   ```json
+   {
+     "tile_url": "https://wprd01.is.autonavi.com/appmaptile?x={x}&y={y}&z={z}&lang=zh_cn&size=1&scl=1&style=7",
+     "proxy_url": "",
+     "minzoom": 3,
+     "maxzoom": 18,
+     "wgs84_mode": true
+   }
+   ```
+
+   只需把 `wgs84_mode` 设为 `true`，其余字段可省略（缺省用内置默认值）。
+
+1. 浏览器**强刷**地图页（Ctrl+Shift+R；HA 对前端资源缓存 31 天，普通刷新可能仍用旧缓存）。
+
+1. 验证：F12 控制台应出现 `[ha-map-replacer] 高德底图已挂载，瓦片源: ...（wgs84 纠正模式）`；地图上手机标记应落在高德底图正确位置（对齐建筑物）。
+
+### 坐标系自洽：后端数据与 zone 标注
+
+本模式**只影响地图显示**：渲染时把 WGS-84 坐标转 GCJ-02 与高德底图对齐，HA 后端存的原始坐标不动。因此：
+
+- **device_tracker**：手机上报的 WGS-84 原样使用，无需任何处理 ✅
+- **zone 必须标 WGS-84**：HA 的「回家/离家」判定在后端用原始坐标算距离。若 zone 是在高德 picker 上标的（GCJ-02），后端判定会偏约 500 米——本模式只管显示、不管判定。标 zone 的两种方式：
+  1. **直接在地图上点击/拖拽标注**（推荐）：本模式已把点击、拖拽取出的坐标**反算回 WGS-84**，在地图上标好的 zone 存进后端的就是 WGS-84 ✅
+  1. 用高德 picker 取 GCJ-02 后，用 gcoord 等工具转成 WGS-84 再填入
+- **点击添加位置、拖拽编辑**：与 zone 同理，保存的坐标是 WGS-84，与后端判定一致 ✅
+
+### 原理
+
+在「HA → 地图」的坐标注入点做逐点转换（WGS-84 → GCJ-02），底图瓦片保持 raw GCJ-02 不动：
+
+| 注入点 | 处理 |
+| --- | --- |
+| 实体标记、zone 中心图标（`maplibre.Marker.setLngLat`） | 入方向转 GCJ-02 |
+| zone 圈、精度圈、轨迹线（`map.addSource` / `source.setData` 的 GeoJSON） | 入方向转 GCJ-02 |
+| 视野聚焦（`map.fitBounds`） | 入方向转 GCJ-02 |
+| 拖拽编辑取坐标（`Marker.getLngLat`）、点击地图（`map.on('click')` 的 `lngLat`） | 出方向反算回 WGS-84，保持 HA 侧认知坐标系不变 |
+
+转换算法为**内置**的标准 GCJ-02 火星坐标公开算法（与 gcoord 库同源，MIT），零外部依赖、零网络加载；转换是精确的（round-trip 误差 < 0.1 米）。境外坐标（中国边界框外）原样不转换。
+
+### 排障
+
+| 现象 | 排查 |
+| --- | --- |
+| 开启后仍错位 | ① 强刷浏览器（31 天缓存）② 控制台确认日志带「（wgs84 纠正模式）」③ 确认 config.json 在 `/local/community/amap_ha/config.json` 且 JSON 合法（缺字段会退回默认值 `false`） |
+| 控制台提示「拿不到 maplibre 命名空间」 | HA 前端版本差异（依赖引擎私有属性 `_maplibre`），需升级/适配本插件 |
+| 标记对齐了但「手机回家判离家」 | 后端 zone 坐标不是 WGS-84（见上「坐标系自洽」）——本模式不管后端判定 |
+| 标记对齐了但地图点击添加的位置不准 | 同上，检查保存进后端的坐标是否 WGS-84 |
+
+### 与坐标层方案的关系（二选一）
+
+| 方案 | 机制 | 适用 |
+| --- | --- | --- |
+| 坐标层（ha_gaode_server 坐标覆盖） | 后端把主坐标写成 GCJ-02，地图读 GCJ-02 天然对齐 | 本家采用 |
+| 本模式（前端 `wgs84_mode`） | 渲染时逐点转 GCJ-02，后端保持 WGS-84 | 坐标未火星化的用户 |
+
+**不要两个都开**：主坐标已是 GCJ-02 时再开 wgs84_mode，会再偏一次约 500 米（与首次偏移同量级）。
 
 ## 深色模式
 
@@ -107,16 +179,12 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
 ### 地图空白 / 底图没换过来
 
 1. 确认 HA 版本 ≥ 2026.9（本插件依赖 MapLibre GL 新架构）
-2. 确认 `ha-map-replacer.js` 已作为模块加载（浏览器控制台应有 `[ha-map-replacer] 高德底图已挂载` 日志）
-3. 清除浏览器缓存（Ctrl+Shift+R），并确认 `?v=` 版本号已更新
+1. 确认 `ha-map-replacer.js` 已作为模块加载（浏览器控制台应有 `[ha-map-replacer] 高德底图已挂载` 日志）
+1. 清除浏览器缓存（Ctrl+Shift+R），并确认 `?v=` 版本号已更新
 
 ### 标记位置与底图错位
 
 本插件只做前端层，需确认坐标层 `ha_gaode_server` 已装且 `change_gpslogger_coord: true`（见上文「前置依赖：安装 ha_gaode_server」）。两层缺一就会错位约 500 米。
-
-### 旧版 `amap_proxy` 代理容器还需要吗？
-
-不需要。v2 直连高德（raw GCJ-02），本地代理纠偏已废弃，可停用该容器。
 
 ## 支持
 

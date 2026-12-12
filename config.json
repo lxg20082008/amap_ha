@@ -2,5 +2,6 @@
   "tile_url": "https://wprd01.is.autonavi.com/appmaptile?x={x}&y={y}&z={z}&lang=zh_cn&size=1&scl=1&style=7",
   "proxy_url": "",
   "minzoom": 3,
-  "maxzoom": 18
+  "maxzoom": 18,
+  "wgs84_mode": false
 }

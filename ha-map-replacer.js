@@ -28,6 +28,9 @@
  *   "maxzoom": 18,     // 高德底图最高层级
  *   "wgs84_mode": false // 可选：true = wgs84 纠正模式（服务坐标未火星化的用户）
  * }
+ *
+ * wgs84_mode 的优先级：地图右下角「WGS-84 纠偏」开关（存浏览器 localStorage）
+ * > config.json > 内置默认。点击开关切换后刷新页面生效。
  */
 (() => {
   'use strict';
@@ -228,7 +231,11 @@
     const all = root.querySelectorAll('*');
     for (let i = 0; i < all.length; i++) {
       const sr = all[i].shadowRoot;
-      if (sr && sr !== root) collectHaMaps(sr, out);
+      if (!sr) continue;
+      // 记入全局集合：attachShadow 补丁装上前就已创建的 shadow root 也会被扫到，
+      // 开关样式（注入各 shadowRoot）与后续扫描都依赖这份全量清单
+      shadowRoots.add(sr);
+      if (sr !== root) collectHaMaps(sr, out);
     }
   }
 
@@ -240,11 +247,117 @@
     maps.forEach(handleHaMap);
   }
 
-  // 对单个地图实例启用 wgs84 纠正模式（幂等：handledMaps 保证每 map 一次）
+  // ============ wgs84 纠正模式开关（地图右下角 UI） ============
+  // 开关状态存浏览器 localStorage（键 amap_ha_wgs84_mode：'1' 开 / '0' 关），
+  // 优先级高于 config.json；点击切换后刷新页面生效。
+  const WGS84_STORAGE_KEY = 'amap_ha_wgs84_mode';
+  function readStoredWgs84() {
+    try {
+      const v = window.localStorage.getItem(WGS84_STORAGE_KEY);
+      if (v === '1') return true;
+      if (v === '0') return false;
+    } catch (e) { /* 隐私模式等 localStorage 不可用时忽略 */ }
+    return null;
+  }
+  function toggleWgs84Mode() {
+    try {
+      window.localStorage.setItem(WGS84_STORAGE_KEY, cfg.wgs84_mode ? '0' : '1');
+    } catch (e) { /* 写失败则本次切换不保留 */ }
+    window.location.reload();
+  }
+
+  // MapLibre 控件：小按钮，跟随 HA 主题（容器借用 maplibre 原生控件组样式，开启时主题主色高亮）
+  class Wgs84ToggleControl {
+    onAdd() {
+      this._btn = document.createElement('button');
+      this._btn.type = 'button';
+      this._btn.className = 'amap-wgs84-toggle-btn';
+      this._btn.textContent = cfg.wgs84_mode ? 'WGS-84 On' : 'WGS-84 Off';
+      this._btn.title = cfg.wgs84_mode
+        ? 'wgs84 纠正模式：已开启（服务坐标未火星化用户）。点击关闭并刷新页面。'
+        : 'wgs84 纠正模式：已关闭（默认）。主坐标为 WGS-84（未装 ha_gaode_server 或未开启坐标覆盖）时点击开启并刷新页面。';
+      if (cfg.wgs84_mode) this._btn.classList.add('active');
+      this._btn.addEventListener('click', toggleWgs84Mode);
+      const c = document.createElement('div');
+      c.className = 'maplibregl-ctrl maplibregl-ctrl-group amap-wgs84-toggle';
+      c.appendChild(this._btn);
+      this._container = c;
+      return c;
+    }
+    onRemove() {
+      if (this._container && this._container.parentNode) {
+        this._container.parentNode.removeChild(this._container);
+      }
+    }
+  }
+
+  // 开关样式：注入每个 ha-map 的 shadowRoot（控件 DOM 在 shadow DOM 内，
+  // document.head 的样式对其无效）。配色跟随 HA 主题：
+  // 容器背景/圆角/阴影由 maplibre 原生 .maplibregl-ctrl-group 样式 +
+  // HA 官方 .dark 规则接管；开启态用主题变量 --primary-color。
+  function injectToggleCss() {
+    const css = [
+      '.amap-wgs84-toggle { margin: 8px; }',
+      // 双类选择器（0,2,0）压过 maplibre 样式表的 .maplibregl-ctrl-group button（0,1,1）
+      '.maplibregl-ctrl-group .amap-wgs84-toggle-btn {',
+      '  width: auto; height: 29px; padding: 0 10px; display: block;',
+      '  font-size: 12px; line-height: 1; color: #212121;',
+      '  font-family: inherit; background-color: transparent; border: 0;',
+      '  cursor: pointer; white-space: nowrap; box-sizing: border-box; user-select: none;',
+      '}',
+      '.maplibregl-ctrl-group .amap-wgs84-toggle-btn:hover { background-color: rgba(0, 0, 0, 0.05); }',
+      '.maplibregl-ctrl-group .amap-wgs84-toggle-btn.active {',
+      '  background-color: var(--primary-color, #03a9f4);',
+      '  color: var(--text-primary-color, #fff);',
+      '}',
+      '.maplibregl-ctrl-group .amap-wgs84-toggle-btn.active:hover {',
+      '  background-color: var(--primary-color, #03a9f4);',
+      '}',
+      // 深色模式：#map 容器带 .dark 类（HA 前端行为），在 shadow root 内匹配
+      '.dark .maplibregl-ctrl-group .amap-wgs84-toggle-btn { color: #e8e8e8; }',
+      '.dark .maplibregl-ctrl-group .amap-wgs84-toggle-btn:hover:not(.active) {',
+      '  background-color: rgba(255, 255, 255, 0.08);',
+      '}',
+      '.dark .maplibregl-ctrl-group .amap-wgs84-toggle-btn.active {',
+      '  background-color: var(--primary-color, #03a9f4);',
+      '  color: var(--text-primary-color, #fff);',
+      '}',
+    ].join('\n');
+    shadowRoots.forEach(function (sr) {
+      if (!sr || !sr.getElementById || sr.getElementById('amap-wgs84-toggle-css')) return;
+      const st = document.createElement('style');
+      st.id = 'amap-wgs84-toggle-css';
+      st.textContent = css;
+      sr.appendChild(st);
+    });
+  }
+
+  // 重放已存在 geojson source 的数据（幂等）：触发 prototype patch 转换存量坐标。
+  // 跳过：① 模式未开（无需转换）② 已被 addSource 包装转换过（__amapWgs84Converted）
+  // ③ 已重放过（__amapWgs84Replayed，防双转）。
+  function replayExistingSources(map) {
+    if (!cfg.wgs84_mode) return;
+    try {
+      const style = map.getStyle && map.getStyle();
+      if (!style || !style.sources) return;
+      Object.keys(style.sources).forEach(function (id) {
+        const src = map.getSource(id);
+        if (!src || !src.setData || !src._data || !src._data.geojson) return;
+        if (src.__amapWgs84Converted || src.__amapWgs84Replayed) return;
+        src.__amapWgs84Replayed = true;
+        src.setData(src._data.geojson);
+      });
+    } catch (e) { /* 重放失败不影响主体功能 */ }
+  }
+
+  // 对单个地图实例包装坐标注入点（常驻）：cfg.wgs84_mode 开=逐点转换，关=直通。
+  // 包装常驻而非按模式挂载，UI 开关切换后无需重新包装（handledMaps 保证每 map 一次）。
   function applyWgs84Mode(engine, map) {
     const maplibre = engine && engine._maplibre;  // HA 引擎持有的 maplibre 模块命名空间
     if (!maplibre) {
-      console.warn('[' + PLUGIN + '] wgs84_mode 开启但拿不到 maplibre 命名空间（_maplibre），纠正未生效');
+      if (cfg.wgs84_mode) {
+        console.warn('[' + PLUGIN + '] wgs84_mode 开启但拿不到 maplibre 命名空间（_maplibre），纠正未生效');
+      }
       return;
     }
 
@@ -253,6 +366,7 @@
       const MarkerProto = maplibre.Marker.prototype;
       const origSetLngLat = MarkerProto.setLngLat;
       MarkerProto.setLngLat = function (lngLat) {
+        if (!cfg.wgs84_mode) return origSetLngLat.call(this, lngLat);
         const p = parseLngLat(lngLat);
         if (!p) return origSetLngLat.call(this, lngLat);
         const g = wgs84ToGcj02(p.lon, p.lat);
@@ -261,35 +375,49 @@
       const origGetLngLat = MarkerProto.getLngLat;
       MarkerProto.getLngLat = function () {
         const r = origGetLngLat.call(this);
+        if (!cfg.wgs84_mode) return r;
         const w = gcj02ToWgs84(r.lng, r.lat);
         return new maplibre.LngLat(w[0], w[1]);
       };
       MarkerProto.__amapWgs84Patched = true;
     }
 
-    // ② GeoJSON 坐标：map.addSource / source.setData 入方向转换
+    // ② GeoJSON 坐标（zone 圈/轨迹等）：两条路径全覆盖，互斥不双转
+    //   a. 更新路径：patch GeoJSONSource.prototype.setData 转换入参——
+    //      引擎可能持有 source 引用直调 setData（不经过 getSource），原型 patch 最彻底
+    //   b. 新增路径：包装 map.addSource 转换 spec.data——
+    //      maplibre 构造 source 时数据直接进 _data（不走 setData），必须在此转换
+    const GeoJSONSource = maplibre.GeoJSONSource;
+    if (GeoJSONSource && GeoJSONSource.prototype && !GeoJSONSource.prototype.__amapWgs84SetDataPatched) {
+      const origSetData = GeoJSONSource.prototype.setData;
+      GeoJSONSource.prototype.setData = function (data) {
+        if (!cfg.wgs84_mode) return origSetData.call(this, data);
+        return origSetData.call(this, transformGeoJson(data));
+      };
+      GeoJSONSource.prototype.__amapWgs84SetDataPatched = true;
+    }
     const origAddSource = map.addSource.bind(map);
     map.addSource = function (id, def) {
-      if (def && def.type === 'geojson' && def.data) {
+      const convert = cfg.wgs84_mode && def && def.type === 'geojson' && def.data && typeof def.data !== 'string';
+      if (convert) {
         def = Object.assign({}, def, { data: transformGeoJson(def.data) });
       }
-      return origAddSource(id, def);
+      const r = origAddSource(id, def);
+      // 标志「数据已由本包装转换」，重放函数据此跳过，避免双重转换
+      if (r && convert) r.__amapWgs84Converted = true;
+      return r;
     };
-    const origGetSource = map.getSource.bind(map);
-    map.getSource = function (id) {
-      const src = origGetSource(id);
-      if (!src || src.__amapWgs84Patched) return src;
-      const origSetData = src.setData.bind(src);
-      src.setData = function (data) {
-        return origSetData(transformGeoJson(data));
-      };
-      src.__amapWgs84Patched = true;
-      return src;
-    };
+    // 重放存量（幂等，可多次调用）：
+    // zone 圈等 source 在本包装挂上前就已创建（HA 渲染早于本脚本发现地图），
+    // 且之后可能长期无更新——不重放会一直保持未转换坐标（偏移约 500 米）。
+    // 注意时序：本函数可能早于 cfg.wgs84_mode 就绪被调用（此时直通跳过），
+    // 启动段在 cfg 就绪后会统一再调一次。__amapWgs84Replayed 标志防双转。
+    replayExistingSources(map);
 
     // ③ 视野：fitBounds 入方向转换（bounds 的 4 个坐标）
     const origFitBounds = map.fitBounds.bind(map);
     map.fitBounds = function (bounds, options) {
+      if (!cfg.wgs84_mode) return origFitBounds(bounds, options);
       let b = bounds;
       if (Array.isArray(b) && b.length === 2 && Array.isArray(b[0]) && Array.isArray(b[1])) {
         const p0 = parseLngLat(b[0]);
@@ -308,6 +436,7 @@
     map.on = function (type, listener) {
       if (typeof listener === 'function') {
         const wrapped = function (ev) {
+          if (!cfg.wgs84_mode) return listener.call(this, ev);
           if (ev && ev.lngLat && !ev.__amapWgs84Converted) {
             const w = gcj02ToWgs84(ev.lngLat.lng, ev.lngLat.lat);
             ev = Object.assign({}, ev, {
@@ -353,11 +482,38 @@
     handledMaps.add(map);
     registered.push({ map: map, haMap: haMap });
 
-    // wgs84 纠正模式：在坐标注入点做 WGS-84 → GCJ-02 逐点转换
+    // 坐标注入点包装（常驻）：cfg.wgs84_mode 开=逐点转换，关=直通
     // （Marker/GeoJSON 入方向转换，click/getLngLat 出方向反转换）
+    applyWgs84Mode(engine, map);
+    // wgs84_mode 开启时强制重画实体：marker（zone 图标/person 等）创建可能早于
+    // 本脚本挂包装（初始 setLngLat 直通未转换）。ha-map 的 _drawEntities 是
+    // marker 全量重建方法——update 仅在 _loaded/entities 变化时调用它，
+    // 普通 requestUpdate() 不带属性变化不触发重画。直接调用即全部走已挂上的
+    // setLngLat/setData patch 完成转换（幂等，重复重画不累积偏移）。
+    // 注意：_drawEntities 需 _states/_formatters 就绪（晚于 engine._map 创建），
+    // 首次调用可能提前 return，故延迟重试直到就绪。
     if (cfg.wgs84_mode) {
-      applyWgs84Mode(engine, map);
+      const redrawOnce = function () {
+        try {
+          if (haMap._states && typeof haMap._drawEntities === 'function') {
+            haMap._drawEntities();
+            return true;
+          }
+        } catch (e) { /* 忽略 */ }
+        return false;
+      };
+      if (!redrawOnce()) {
+        let retries = 16;  // 最多等 16 × 500ms = 8 秒
+        const redrawTimer = setInterval(function () {
+          if (redrawOnce() || --retries <= 0) clearInterval(redrawTimer);
+        }, 500);
+      }
     }
+    // 地图右下角「WGS-84 纠偏」开关：点击切换并刷新，状态存 localStorage
+    injectToggleCss();  // 注入到全部已收集 shadowRoot（含本 map 所在处）
+    try {
+      map.addControl(new Wgs84ToggleControl(), 'bottom-right');
+    } catch (e) { /* 控件加不上不影响底图主体功能 */ }
 
     // style.load：每次 style 加载完成都触发（含 HA 主题切换 setStyle 时）
     // 空 style 加载后 source/layer 会被清空，需要每次重挂
@@ -449,7 +605,13 @@
     }
   }, 2000);
 
-  // ============ 启动：先读配置，再首扫 ============
+  // ============ 启动：先同步应用 UI 开关，再读配置、首扫 ============
+  // localStorage 读取是同步的，必须赶在首次 scan 之前覆盖 cfg.wgs84_mode，
+  // 否则首次 scan 挂上的包装/重放会以默认值（false）运行而失效
+  //（MutationObserver/轮询在 fetch 完成前就可能触发 scan）。
+  const storedInit = readStoredWgs84();
+  if (storedInit !== null) cfg.wgs84_mode = storedInit;
+
   fetch(CONFIG_URL)
     .then(function (r) { return r.ok ? r.json() : null; })
     .catch(function () { return null; })
@@ -457,7 +619,20 @@
       if (userCfg && typeof userCfg === 'object') {
         cfg = Object.assign({}, DEFAULT_CONFIG, userCfg);
       }
+      // 地图上的 UI 开关（localStorage）优先于 config.json
+      const stored = readStoredWgs84();
+      if (stored !== null) cfg.wgs84_mode = stored;
       console.log('[' + PLUGIN + '] 配置: ', cfg);
       scan();
+      // cfg 就绪后补重放存量 source（首次 scan 若早于 cfg 就绪则当时被跳过），
+      // 并强制重画实体（_drawEntities 全量重建 marker 走 patch 完成转换）
+      for (let i = 0; i < registered.length; i++) {
+        replayExistingSources(registered[i].map);
+        try {
+          const hmEl = registered[i].haMap;
+          if (typeof hmEl._drawEntities === 'function') hmEl._drawEntities();
+          else hmEl.requestUpdate();
+        } catch (e) { /* 忽略 */ }
+      }
     });
 })();

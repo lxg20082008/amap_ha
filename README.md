@@ -11,7 +11,8 @@
 - 🌙 深色主题自动反色（CSS filter），与 HA 原生深色底图观感一致
 - 🔄 递归扫描 shadow DOM 深处的 `<ha-map>`，兼容 HA 2026.9+ 新前端架构
 - ⚡ 直连高德，无需本地代理容器
-- 🧭 可选 wgs84 纠正模式（`wgs84_mode: true`）：坐标未火星化的用户也能对齐高德底图
+- 🧭 可选 wgs84 纠正模式：坐标未火星化的用户也能对齐高德底图
+- 🖱 地图右下角内置「WGS-84 On/Off」开关，点击即切换（状态存浏览器）
 
 ## 背景：为什么需要 v2
 
@@ -77,7 +78,7 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
 
 ## 配置
 
-插件**默认直连高德、无需任何配置**。只有想走瓦片代理或改瓦片源时才需要 `config.json`：
+插件**默认直连高德、无需任何配置**。只有想走瓦片代理或改瓦片源时才需要 `config.json`（`wgs84_mode` 例外：可直接用地图上的开关切换，见下文）：
 
 ```json
 {
@@ -111,7 +112,13 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
 
 ### 开启步骤
 
-1. 把以下内容保存为 `config/www/community/amap_ha/config.json`（即 HA 前端路径 `/local/community/amap_ha/config.json`）：
+**方式一：地图上的开关（推荐）**
+
+地图右下角有「**WGS-84 On/Off**」小按钮，样式跟随 HA 主题（与右上角缩放按钮同款控件组）：白底「Off」= 关闭（默认），主题主色高亮「On」= 开启。点击即切换并自动刷新页面，状态存在浏览器里（localStorage），**优先于** config.json。
+
+**方式二：config.json 设默认值**
+
+把以下内容保存为 `config/www/community/amap_ha/config.json`（即 HA 前端路径 `/local/community/amap_ha/config.json`）：
 
    ```json
    {
@@ -123,11 +130,9 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
    }
    ```
 
-   只需把 `wgs84_mode` 设为 `true`，其余字段可省略（缺省用内置默认值）。
+   只需把 `wgs84_mode` 设为 `true`，其余字段可省略（缺省用内置默认值）。若在地图上点过开关，开关状态优先于此处的配置。
 
-1. 浏览器**强刷**地图页（Ctrl+Shift+R；HA 对前端资源缓存 31 天，普通刷新可能仍用旧缓存）。
-
-1. 验证：F12 控制台应出现 `[ha-map-replacer] 高德底图已挂载，瓦片源: ...（wgs84 纠正模式）`；地图上手机标记应落在高德底图正确位置（对齐建筑物）。
+**验证**：F12 控制台应出现 `[ha-map-replacer] 高德底图已挂载，瓦片源: ...（wgs84 纠正模式）`；地图上手机标记应落在高德底图正确位置（对齐建筑物）。
 
 ### 坐标系自洽：后端数据与 zone 标注
 
@@ -156,7 +161,7 @@ Home Assistant 2026.9 起把地图引擎从 Leaflet（栅格瓦片）升级为 M
 
 | 现象 | 排查 |
 | --- | --- |
-| 开启后仍错位 | ① 强刷浏览器（31 天缓存）② 控制台确认日志带「（wgs84 纠正模式）」③ 确认 config.json 在 `/local/community/amap_ha/config.json` 且 JSON 合法（缺字段会退回默认值 `false`） |
+| 开启后仍错位 | ① 控制台确认日志带「（wgs84 纠正模式）」② 检查右下角开关是否显示「On」且主题主色高亮（开关状态优先于 config.json）③ config.json 需在 `/local/community/amap_ha/config.json` 且 JSON 合法 |
 | 控制台提示「拿不到 maplibre 命名空间」 | HA 前端版本差异（依赖引擎私有属性 `_maplibre`），需升级/适配本插件 |
 | 标记对齐了但「手机回家判离家」 | 后端 zone 坐标不是 WGS-84（见上「坐标系自洽」）——本模式不管后端判定 |
 | 标记对齐了但地图点击添加的位置不准 | 同上，检查保存进后端的坐标是否 WGS-84 |
